@@ -70,7 +70,14 @@ function snapshotTarget(backupMap, fullPath) {
   }
 }
 
-function applyBlocks(text, rootDir) {
+function unwrapChatApplyBlock(raw) {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^`{5}(?:chat-apply|markdown|text)?\s*\r?\n([\s\S]*?)\r?\n`{5}$/i);
+  return match ? match[1] : raw;
+}
+
+function applyBlocks(rawText, rootDir) {
+  const text = unwrapChatApplyBlock(rawText);
   const stats = { written: 0, patched: 0, deleted: 0, errors: 0 };
   const backupMap = new Map();
 
@@ -170,7 +177,21 @@ function applyBlocks(text, rootDir) {
     lastBackup = { rootDir, entries: Array.from(backupMap.entries()) };
   }
 
-  return stats;
+  // 4. ### CMD: extract terminal commands (executed only after user confirmation)
+  const commands = [];
+  const cmdPattern = /###\s*CMD:[^\n]*\r?\n+```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)```/gi;
+  cmdPattern.lastIndex = 0;
+  while ((match = cmdPattern.exec(text)) !== null) {
+    const lines = match[1]
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('#'));
+    if (lines.length > 0) {
+      commands.push(...lines);
+    }
+  }
+
+  return { stats, commands };
 }
 
 function undoBackup() {
@@ -244,7 +265,7 @@ function collectFiles(dir, rootDir, result = { nonEmpty: [], empty: [], skippedL
 function activate(context) {
   const applyStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   applyStatusBar.text = '$(clippy) Apply Chat';
-  applyStatusBar.tooltip = 'Paste and apply ### FILE:, ### PATCH:, and ### DELETE: blocks from clipboard';
+  applyStatusBar.tooltip = 'Paste and apply ### FILE:, ### PATCH:, ### DELETE:, and ### CMD: blocks from clipboard';
   applyStatusBar.command = 'chatApply.applyClipboard';
   applyStatusBar.show();
 
@@ -273,22 +294,42 @@ function activate(context) {
       return;
     }
 
-    const stats = applyBlocks(clipboardText, rootDir);
+    const { stats, commands } = applyBlocks(clipboardText, rootDir);
     const total = stats.written + stats.patched + stats.deleted;
 
     if (lastBackup) {
       undoStatusBar.show();
     }
 
-    if (total === 0 && stats.errors === 0) {
-      vscode.window.showWarningMessage('No ### FILE:, ### PATCH:, or ### DELETE: blocks found in clipboard.');
-    } else {
+    if (total === 0 && stats.errors === 0 && commands.length === 0) {
+      vscode.window.showWarningMessage('No ### FILE:, ### PATCH:, ### DELETE:, or ### CMD: blocks found in clipboard.');
+    } else if (total > 0 || stats.errors > 0) {
       const parts = [];
       if (stats.written > 0) parts.push(`written: ${stats.written}`);
       if (stats.patched > 0) parts.push(`patched: ${stats.patched}`);
       if (stats.deleted > 0) parts.push(`deleted: ${stats.deleted}`);
       if (stats.errors > 0) parts.push(`errors: ${stats.errors}`);
       vscode.window.showInformationMessage(`Chat Apply (${path.basename(rootDir)}): ${parts.join(', ')}`);
+    }
+
+    if (commands.length > 0) {
+      const joinedCmd = commands.join(' && ');
+      const choice = await vscode.window.showInformationMessage(
+        `Chat Apply wants to run: ${joinedCmd}`,
+        { modal: true },
+        'Run in Terminal',
+        'Copy',
+        'Skip'
+      );
+
+      if (choice === 'Run in Terminal') {
+        const terminal = vscode.window.activeTerminal || vscode.window.createTerminal('Chat Apply');
+        terminal.show();
+        terminal.sendText(joinedCmd, true);
+      } else if (choice === 'Copy') {
+        await vscode.env.clipboard.writeText(commands.join('\n'));
+        vscode.window.showInformationMessage('Copied command(s) to clipboard.');
+      }
     }
   });
 

@@ -1,4 +1,4 @@
-# CRITICAL OUTPUT PROTOCOL: CHAT APPLY v1.3.0
+# CRITICAL OUTPUT PROTOCOL: CHAT APPLY v1.4.0
 
 This protocol has **ABSOLUTE PRIORITY** over default response formatting. Do not deviate from it under any circumstances.
 
@@ -18,7 +18,7 @@ This protocol has **ABSOLUTE PRIORITY** over default response formatting. Do not
 Your entire response MUST consist strictly of two elements in this order:
 
 1. **Summary (1-2 sentences)** — what you changed and any terminal commands if needed.
-2. **ONE single code block** opened and closed with **five backticks**, containing ALL file operations.
+2. **ONE single code block** opened with **five backticks + `chat-apply` label** and closed with **five backticks**, containing ALL file operations.
 
 Nothing before or after the block.
 
@@ -35,6 +35,10 @@ Nothing before or after the block.
 ### C. Delete a file or directory:
 ### DELETE: relative/path/to/file_or_folder
 
+### D. Suggest terminal commands (optional, user confirms before running):
+### CMD:
+(code block with shell/bash commands, one per line, e.g., npm install, git add/commit/push, build commands)
+
 ## CONTEXT NOTES
 
 - Files listed under `### EMPTY FILES:` already exist in the project and are empty — use `### FILE:` to populate them, not `### PATCH:`.
@@ -43,4 +47,4 @@ Nothing before or after the block.
 ## ORDER AND PATHS
 
 - Always use paths relative to the project root (no `../`).
-- Order inside the block: all `### FILE:` first, then `### PATCH:`, and `### DELETE:` last.
+- Order inside the block: all `### FILE:` first, then `### PATCH:`, then `### DELETE:`, and `### CMD:` last.

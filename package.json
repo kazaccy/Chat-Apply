@@ -1,55 +1,60 @@
 {
-  "name": "chat-apply",
-  "displayName": "Chat Apply",
-  "description": "Copy project context and apply AI chat edits, patches, and deletions straight from your clipboard — with Undo.",
-  "icon": "icon.png",
-  "version": "1.3.0",
-  "publisher": "local",
-  "engines": {
-    "vscode": "^1.75.0"
-  },
-  "activationEvents": [
-    "onStartupFinished"
-  ],
-  "main": "./extension.js",
-  "contributes": {
-    "commands": [
-      {
-        "command": "chatApply.applyClipboard",
-        "title": "Chat Apply: Apply from Clipboard"
-      },
-      {
-        "command": "chatApply.undoLastApply",
-        "title": "Chat Apply: Undo Last Apply"
-      },
-      {
-        "command": "chatApply.copyContext",
-        "title": "Chat Apply: Copy Project Context"
-      },
-      {
-        "command": "chatApply.copyInstructions",
-        "title": "Chat Apply: Copy Instructions"
-      }
-    ],
-    "keybindings": [
-      {
-        "command": "chatApply.applyClipboard",
-        "key": "cmd+alt+v",
-        "mac": "cmd+alt+v",
-        "win": "ctrl+alt+v"
-      },
-      {
-        "command": "chatApply.undoLastApply",
-        "key": "cmd+alt+z",
-        "mac": "cmd+alt+z",
-        "win": "ctrl+alt+z"
-      },
-      {
-        "command": "chatApply.copyContext",
-        "key": "cmd+alt+c",
-        "mac": "cmd+alt+c",
-        "win": "ctrl+alt+c"
-      }
-    ]
-  }
+	"name": "chat-apply",
+	"displayName": "Chat Apply",
+	"description": "Copy project context and apply AI chat edits, patches, and deletions straight from your clipboard — with Undo.",
+	"icon": "icon.png",
+	"version": "1.4.0",
+	"publisher": "local",
+	"engines": {
+		"vscode": "^1.75.0"
+	},
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./extension.js",
+	"contributes": {
+		"commands": [
+			{
+				"command": "chatApply.applyClipboard",
+				"title": "Chat Apply: Apply from Clipboard"
+			},
+			{
+				"command": "chatApply.undoLastApply",
+				"title": "Chat Apply: Undo Last Apply"
+			},
+			{
+				"command": "chatApply.copyContext",
+				"title": "Chat Apply: Copy Project Context"
+			},
+			{
+				"command": "chatApply.copyInstructions",
+				"title": "Chat Apply: Copy Instructions"
+			}
+		],
+		"keybindings": [
+			{
+				"command": "chatApply.applyClipboard",
+				"key": "cmd+alt+v",
+				"mac": "cmd+alt+v",
+				"win": "ctrl+alt+v"
+			},
+			{
+				"command": "chatApply.undoLastApply",
+				"key": "cmd+alt+z",
+				"mac": "cmd+alt+z",
+				"win": "ctrl+alt+z"
+			},
+			{
+				"command": "chatApply.copyContext",
+				"key": "cmd+alt+c",
+				"mac": "cmd+alt+c",
+				"win": "ctrl+alt+c"
+			}
+		]
+	},
+	"__metadata": {
+		"installedTimestamp": 1797984304243,
+		"targetPlatform": "undefined",
+		"size": 37051
+	}
 }
