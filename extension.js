@@ -49,170 +49,309 @@ function isSafePath(rootDir, relPath) {
   };
 }
 
-function snapshotTarget(backupMap, fullPath) {
-  if (!fs.existsSync(fullPath)) {
-    if (!backupMap.has(fullPath)) {
-      backupMap.set(fullPath, { existed: false, content: null });
-    }
-    return;
-  }
-
-  const stat = fs.statSync(fullPath);
-  if (stat.isFile()) {
-    if (!backupMap.has(fullPath)) {
-      backupMap.set(fullPath, { existed: true, content: fs.readFileSync(fullPath, 'utf8') });
-    }
-  } else if (stat.isDirectory()) {
-    const entries = fs.readdirSync(fullPath, { withFileTypes: true });
-    for (const entry of entries) {
-      snapshotTarget(backupMap, path.join(fullPath, entry.name));
-    }
-  }
+// Returns a fence longer than any backtick run that starts a line in the content
+function fenceFor(content) {
+  const runs = content.match(/^[ \t]*`{3,}/gm) || [];
+  const longest = runs.reduce((max, r) => Math.max(max, r.trim().length), 2);
+  return '`'.repeat(longest + 1);
 }
 
-function unwrapChatApplyBlock(raw) {
-  const trimmed = raw.trim();
-  const match = trimmed.match(/^`{5}(?:chat-apply|markdown|text)?\s*\r?\n([\s\S]*?)\r?\n`{5}$/i);
-  return match ? match[1] : raw;
-}
+// Line-based parser: headers count only outside code blocks
+function parseResponse(rawText) {
+  const lines = rawText.replace(/\r\n?/g, '\n').split('\n');
+  const ops = [];
+  const errors = [];
+  let i = 0;
 
-function applyBlocks(rawText, rootDir) {
-  const text = unwrapChatApplyBlock(rawText);
-  const stats = { written: 0, patched: 0, deleted: 0, errors: 0 };
-  const backupMap = new Map();
+  while (i < lines.length) {
+    const line = lines[i];
+    const header = line.match(/^###\s*(FILE|PATCH|DELETE|CMD):(.*)$/i);
 
-  // 1. ### FILE: create or overwrite
-  const filePattern = /###\s*FILE:\s*([^\n`]+?)\s*\n+```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
-  let match;
-
-  while ((match = filePattern.exec(text)) !== null) {
-    const relPath = match[1].trim();
-    const content = match[2];
-    const { fullPath, safe } = isSafePath(rootDir, relPath);
-
-    if (!safe) {
-      vscode.window.showWarningMessage(`Skipped unsafe path (FILE): ${relPath}`);
-      stats.errors++;
-      continue;
-    }
-
-    snapshotTarget(backupMap, fullPath);
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    fs.writeFileSync(fullPath, content, 'utf8');
-    stats.written++;
-  }
-
-  // 2. ### PATCH: search & replace inside existing files
-  const patchPattern = /###\s*PATCH:\s*([^\n`]+?)\s*\n+```[a-zA-Z0-9_-]*\n([\s\S]*?)```/g;
-  const blockPattern = /<<<<<<<\s*SEARCH\r?\n([\s\S]*?)\r?\n=======\r?\n([\s\S]*?)\r?\n>>>>>>>\s*REPLACE/g;
-
-  while ((match = patchPattern.exec(text)) !== null) {
-    const relPath = match[1].trim();
-    const patchBody = match[2];
-    const { fullPath, safe } = isSafePath(rootDir, relPath);
-
-    if (!safe) {
-      vscode.window.showWarningMessage(`Skipped unsafe path (PATCH): ${relPath}`);
-      stats.errors++;
-      continue;
-    }
-
-    if (!fs.existsSync(fullPath)) {
-      vscode.window.showWarningMessage(`File not found for PATCH: ${relPath}`);
-      stats.errors++;
-      continue;
-    }
-
-    let content = fs.readFileSync(fullPath, 'utf8');
-    const usesCrlf = content.includes('\r\n');
-    const normalized = usesCrlf ? content.replace(/\r\n/g, '\n') : content;
-    let updated = normalized;
-    let patchCount = 0;
-
-    let bMatch;
-    blockPattern.lastIndex = 0;
-    while ((bMatch = blockPattern.exec(patchBody)) !== null) {
-      const searchStr = bMatch[1].replace(/\r\n/g, '\n');
-      const replaceStr = bMatch[2].replace(/\r\n/g, '\n');
-
-      const idx = updated.indexOf(searchStr);
-      if (idx === -1) {
-        vscode.window.showWarningMessage(`SEARCH block not found in: ${relPath}`);
-        stats.errors++;
-        continue;
+    if (!header) {
+      if (ops.length > 0) {
+        // closing fence of the chat-apply block: ignore everything after it
+        if (/^`{5,}\s*$/.test(line)) break;
+        if (line.trim() !== '') {
+          errors.push({ message: `Line ${i + 1}: unexpected text outside a block (a code block probably ended too early): "${line.trim().slice(0, 80)}"` });
+          break;
+        }
       }
-
-      updated = updated.slice(0, idx) + replaceStr + updated.slice(idx + searchStr.length);
-      patchCount++;
+      i++;
+      continue;
     }
 
-    if (patchCount > 0) {
-      snapshotTarget(backupMap, fullPath);
-      const finalContent = usesCrlf ? updated.replace(/\n/g, '\r\n') : updated;
-      fs.writeFileSync(fullPath, finalContent, 'utf8');
+    const type = header[1].toUpperCase();
+    const relPath = header[2].trim();
+    i++;
+
+    if (type !== 'CMD' && !relPath) {
+      errors.push({ message: `Line ${i}: ${type} without a path` });
+      continue;
+    }
+    if (type === 'DELETE') {
+      ops.push({ type, relPath });
+      continue;
+    }
+
+    while (i < lines.length && lines[i].trim() === '') i++;
+    const open = (lines[i] || '').match(/^(`{3,})[^`]*$/);
+    if (!open) {
+      errors.push({ message: `${type} ${relPath}: missing opening code fence` });
+      break;
+    }
+    const closing = new RegExp(`^\`{${open[1].length},}\\s*$`);
+    const body = [];
+    i++;
+    while (i < lines.length && !closing.test(lines[i])) body.push(lines[i++]);
+    if (i >= lines.length) {
+      errors.push({ message: `${type} ${relPath}: code block is not closed (response cut off?)` });
+      break;
+    }
+    i++;
+    ops.push({ type, relPath, body: body.map((l) => l + '\n').join('') });
+  }
+
+  return { ops, errors };
+}
+
+function parsePatch(body) {
+  const blocks = [];
+  let state = null;
+  let search = [];
+  let replace = [];
+
+  for (const line of body.split('\n')) {
+    if (state === null) {
+      if (/^<{7}\s*SEARCH\s*$/.test(line)) {
+        state = 'search';
+        search = [];
+        replace = [];
+      } else if (line.trim() !== '') {
+        return null;
+      }
+    } else if (state === 'search') {
+      if (/^={7}\s*$/.test(line)) state = 'replace';
+      else search.push(line);
+    } else if (/^>{7}\s*REPLACE\s*$/.test(line)) {
+      blocks.push({ search: search.join('\n'), replace: replace.join('\n') });
+      state = null;
+    } else {
+      replace.push(line);
+    }
+  }
+
+  return state === null && blocks.length > 0 ? blocks : null;
+}
+
+// Computes every change in memory. Nothing is written to disk here.
+function planChanges(ops, rootDir) {
+  const writes = new Map();
+  const deletes = [];
+  const errors = [];
+  const stats = { written: 0, patched: 0, deleted: 0 };
+  const order = { FILE: 0, PATCH: 1, DELETE: 2 };
+  const fileOps = ops.filter((op) => op.type !== 'CMD').sort((a, b) => order[a.type] - order[b.type]);
+
+  for (const { type, relPath, body } of fileOps) {
+    const fail = (message) => errors.push({ message: `${type} ${relPath}: ${message}`, relPath, type });
+    const { fullPath, safe } = isSafePath(rootDir, relPath);
+
+    if (!safe) {
+      fail('unsafe path');
+      continue;
+    }
+
+    const exists = fs.existsSync(fullPath);
+
+    if (type === 'DELETE') {
+      if (exists || writes.has(fullPath)) {
+        deletes.push(fullPath);
+        stats.deleted++;
+      }
+      continue;
+    }
+
+    if (exists && fs.statSync(fullPath).isDirectory()) {
+      fail('path is a directory');
+      continue;
+    }
+
+    if (type === 'FILE') {
+      writes.set(fullPath, body);
+      stats.written++;
+      continue;
+    }
+
+    if (!exists && !writes.has(fullPath)) {
+      fail('file not found');
+      continue;
+    }
+
+    const blocks = parsePatch(body);
+    if (!blocks) {
+      fail('malformed SEARCH/REPLACE markers');
+      continue;
+    }
+
+    const original = writes.has(fullPath) ? writes.get(fullPath) : fs.readFileSync(fullPath, 'utf8');
+    const usesCrlf = original.includes('\r\n');
+    let updated = original.replace(/\r\n/g, '\n');
+    let ok = true;
+
+    blocks.forEach(({ search, replace }, n) => {
+      const idx = search === '' ? -1 : updated.indexOf(search);
+      if (idx === -1) {
+        fail(`SEARCH block #${n + 1} not found:\n${search}`);
+        ok = false;
+        return;
+      }
+      let end = idx + search.length;
+      // empty REPLACE removes the whole lines, including the line break
+      if (replace === '' && updated[end] === '\n' && (idx === 0 || updated[idx - 1] === '\n')) end++;
+      updated = updated.slice(0, idx) + replace + updated.slice(end);
+    });
+
+    if (ok) {
+      writes.set(fullPath, usesCrlf ? updated.replace(/\n/g, '\r\n') : updated);
       stats.patched++;
     }
   }
 
-  // 3. ### DELETE: remove file or directory
-  const deletePattern = /###\s*DELETE:\s*([^\n`]+)/g;
-  while ((match = deletePattern.exec(text)) !== null) {
-    const relPath = match[1].trim();
-    const { fullPath, safe } = isSafePath(rootDir, relPath);
+  return { writes, deletes, errors, stats };
+}
 
-    if (!safe) {
-      vscode.window.showWarningMessage(`Skipped unsafe path (DELETE): ${relPath}`);
-      stats.errors++;
-      continue;
+// Saves the state of a path (file, folder or missing) as raw bytes
+function snapshotTarget(backupMap, fullPath) {
+  if (backupMap.has(fullPath)) return;
+
+  let stat;
+  try {
+    stat = fs.lstatSync(fullPath);
+  } catch {
+    backupMap.set(fullPath, { kind: 'missing' });
+    return;
+  }
+
+  if (stat.isSymbolicLink()) {
+    backupMap.set(fullPath, { kind: 'link', target: fs.readlinkSync(fullPath) });
+  } else if (stat.isDirectory()) {
+    backupMap.set(fullPath, { kind: 'dir' });
+    for (const name of fs.readdirSync(fullPath)) {
+      snapshotTarget(backupMap, path.join(fullPath, name));
     }
+  } else {
+    backupMap.set(fullPath, { kind: 'file', content: fs.readFileSync(fullPath) });
+  }
+}
 
-    if (fs.existsSync(fullPath)) {
+function restoreEntries(entries) {
+  let restored = 0;
+  const failed = [];
+  // remove what did not exist before (deepest first), then recreate the rest (parents first)
+  const byDepth = [...entries].sort((a, b) => a[0].length - b[0].length);
+
+  for (const [fullPath, info] of [...byDepth].reverse()) {
+    if (info.kind !== 'missing' || !fs.existsSync(fullPath)) continue;
+    try {
+      const isDir = fs.statSync(fullPath).isDirectory();
+      if (isDir) fs.rmdirSync(fullPath);
+      else {
+        fs.rmSync(fullPath);
+        restored++;
+      }
+    } catch {
+      failed.push(fullPath);
+    }
+  }
+
+  for (const [fullPath, info] of byDepth) {
+    try {
+      if (info.kind === 'dir') {
+        fs.mkdirSync(fullPath, { recursive: true });
+      } else if (info.kind === 'file') {
+        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+        fs.writeFileSync(fullPath, info.content);
+        restored++;
+      } else if (info.kind === 'link' && !fs.existsSync(fullPath)) {
+        fs.symlinkSync(info.target, fullPath);
+        restored++;
+      }
+    } catch {
+      failed.push(fullPath);
+    }
+  }
+
+  return { restored, failed };
+}
+
+// All or nothing: any error means no file is changed
+function applyBlocks(rawText, rootDir) {
+  const { ops, errors: parseErrors } = parseResponse(rawText);
+  const { writes, deletes, errors: planErrors, stats } = planChanges(ops, rootDir);
+  const errors = [...parseErrors, ...planErrors];
+  const none = { written: 0, patched: 0, deleted: 0 };
+
+  if (errors.length > 0) return { stats: none, commands: [], errors };
+
+  const backupMap = new Map();
+  try {
+    for (const [fullPath, content] of writes) {
+      // remember folders that this write is going to create
+      for (let dir = path.dirname(fullPath); !fs.existsSync(dir); dir = path.dirname(dir)) {
+        backupMap.set(dir, { kind: 'missing' });
+      }
+      snapshotTarget(backupMap, fullPath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, content, 'utf8');
+    }
+    for (const fullPath of deletes) {
       snapshotTarget(backupMap, fullPath);
       fs.rmSync(fullPath, { recursive: true, force: true });
-      stats.deleted++;
     }
+  } catch (err) {
+    const { failed } = restoreEntries(backupMap.entries());
+    const note = failed.length > 0 ? ` Could not restore: ${failed.join(', ')}` : '';
+    return { stats: none, commands: [], errors: [{ message: `Write failed: ${err.message}.${note}` }] };
   }
 
   if (backupMap.size > 0) {
     lastBackup = { rootDir, entries: Array.from(backupMap.entries()) };
   }
 
-  // 4. ### CMD: extract terminal commands (executed only after user confirmation)
-  const commands = [];
-  const cmdPattern = /###\s*CMD:[^\n]*\r?\n+```[a-zA-Z0-9_-]*[ \t]*\r?\n([\s\S]*?)```/gi;
-  cmdPattern.lastIndex = 0;
-  while ((match = cmdPattern.exec(text)) !== null) {
-    const lines = match[1]
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0 && !l.startsWith('#'));
-    if (lines.length > 0) {
-      commands.push(...lines);
-    }
+  const cleanMarkdownUrls = (text) =>
+    text.replace(/\[(https?:\/\/[^\]]+)\]\(\1\)/g, '$1');
+
+  const commands = ops
+    .filter((op) => op.type === 'CMD')
+    .map((op) => cleanMarkdownUrls(op.body).trim())
+    .filter((block) => block.length > 0);
+
+  return { stats, commands, errors };
+}
+
+// Text for the clipboard, ready to paste back into the AI chat
+function buildErrorReport(errors, rootDir) {
+  const parts = [
+    'Chat Apply failed. NO files were changed. Fix the errors below and send the COMPLETE chat-apply block again (all operations, not only the broken ones).',
+    `### ERRORS:\n${errors.map((e) => `- ${e.message}`).join('\n')}`
+  ];
+  const patched = new Set(errors.filter((e) => e.type === 'PATCH').map((e) => e.relPath));
+
+  for (const relPath of patched) {
+    const { fullPath, safe } = isSafePath(rootDir, relPath);
+    if (!safe || !fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) continue;
+    if (fs.statSync(fullPath).size > MAX_FILE_SIZE_BYTES) continue;
+    const content = fs.readFileSync(fullPath, 'utf8');
+    const fence = fenceFor(content);
+    parts.push(`### CURRENT CONTENT OF ${relPath}:\n${fence}\n${content.endsWith('\n') ? content : content + '\n'}${fence}`);
   }
 
-  return { stats, commands };
+  return parts.join('\n\n');
 }
 
 function undoBackup() {
   if (!lastBackup || lastBackup.entries.length === 0) return 0;
-  let restored = 0;
-
-  for (const [fullPath, info] of lastBackup.entries) {
-    try {
-      if (info.existed) {
-        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-        fs.writeFileSync(fullPath, info.content, 'utf8');
-        restored++;
-      } else if (fs.existsSync(fullPath)) {
-        fs.rmSync(fullPath, { recursive: true, force: true });
-        restored++;
-      }
-    } catch {
-      continue;
-    }
-  }
-
+  const { restored } = restoreEntries(lastBackup.entries);
   lastBackup = null;
   return restored;
 }
@@ -236,7 +375,7 @@ function collectFiles(dir, rootDir, result = { nonEmpty: [], empty: [], skippedL
       if (IGNORED_SUFFIXES.some((s) => entry.name.endsWith(s))) continue;
 
       const ext = path.extname(entry.name).toLowerCase();
-      if (!ALLOWED_EXTENSIONS.has(ext) && entry.name !== 'Dockerfile' && entry.name !== 'Makefile') {
+      if (!ALLOWED_EXTENSIONS.has(ext) && !entry.name.endsWith('.env.example') && entry.name !== 'Dockerfile' && entry.name !== 'Makefile') {
         continue;
       }
       try {
@@ -294,28 +433,45 @@ function activate(context) {
       return;
     }
 
-    const { stats, commands } = applyBlocks(clipboardText, rootDir);
+    const { stats, commands, errors } = applyBlocks(clipboardText, rootDir);
+
+    if (errors.length > 0) {
+      await vscode.env.clipboard.writeText(buildErrorReport(errors, rootDir));
+      vscode.window.showErrorMessage(
+        `Chat Apply: nothing changed, ${errors.length} error(s). Report copied to clipboard. First: ${errors[0].message.split('\n')[0]}`
+      );
+      return;
+    }
+
     const total = stats.written + stats.patched + stats.deleted;
 
     if (lastBackup) {
       undoStatusBar.show();
     }
 
-    if (total === 0 && stats.errors === 0 && commands.length === 0) {
+    if (total === 0 && commands.length === 0) {
       vscode.window.showWarningMessage('No ### FILE:, ### PATCH:, ### DELETE:, or ### CMD: blocks found in clipboard.');
-    } else if (total > 0 || stats.errors > 0) {
+    } else if (total > 0) {
       const parts = [];
       if (stats.written > 0) parts.push(`written: ${stats.written}`);
       if (stats.patched > 0) parts.push(`patched: ${stats.patched}`);
       if (stats.deleted > 0) parts.push(`deleted: ${stats.deleted}`);
-      if (stats.errors > 0) parts.push(`errors: ${stats.errors}`);
       vscode.window.showInformationMessage(`Chat Apply (${path.basename(rootDir)}): ${parts.join(', ')}`);
     }
 
     if (commands.length > 0) {
-      const joinedCmd = commands.join(' && ');
+      const fullCmdText = commands.join('\n');
+      const hasMultilineOrHeredoc = fullCmdText.includes('<<') || commands.some((c) => c.includes('\n'));
+      const runCmd = hasMultilineOrHeredoc
+        ? fullCmdText
+        : commands
+            .flatMap((c) => c.split('\n'))
+            .map((l) => l.trim())
+            .filter((l) => l.length > 0 && !l.startsWith('#'))
+            .join(' && ');
+
       const choice = await vscode.window.showInformationMessage(
-        `Chat Apply wants to run: ${joinedCmd}`,
+        `Chat Apply wants to run:\n${runCmd}`,
         { modal: true },
         'Run in Terminal',
         'Copy',
@@ -325,9 +481,9 @@ function activate(context) {
       if (choice === 'Run in Terminal') {
         const terminal = vscode.window.activeTerminal || vscode.window.createTerminal('Chat Apply');
         terminal.show();
-        terminal.sendText(joinedCmd, true);
+        terminal.sendText(runCmd, true);
       } else if (choice === 'Copy') {
-        await vscode.env.clipboard.writeText(commands.join('\n'));
+        await vscode.env.clipboard.writeText(fullCmdText);
         vscode.window.showInformationMessage('Copied command(s) to clipboard.');
       }
     }
@@ -370,7 +526,8 @@ function activate(context) {
       sections.push(`### SKIPPED LARGE FILES (>500 KB):\n${skippedLarge.map((p) => `- ${p}`).join('\n')}`);
     }
     for (const f of nonEmpty) {
-      sections.push(`### FILE: ${f.relPath}\n\`\`\`${f.ext || 'txt'}\n${f.content.endsWith('\n') ? f.content : f.content + '\n'}\`\`\``);
+      const fence = fenceFor(f.content);
+      sections.push(`### FILE: ${f.relPath}\n${fence}${f.ext || 'txt'}\n${f.content.endsWith('\n') ? f.content : f.content + '\n'}${fence}`);
     }
 
     const output = sections.join('\n\n');
@@ -401,4 +558,4 @@ function activate(context) {
 
 function deactivate() {}
 
-module.exports = { activate, deactivate };
+module.exports = { activate, deactivate, applyBlocks, undoBackup, buildErrorReport };

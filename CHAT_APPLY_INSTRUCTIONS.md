@@ -1,4 +1,4 @@
-# CRITICAL OUTPUT PROTOCOL: CHAT APPLY v1.4.0
+# CRITICAL OUTPUT PROTOCOL: CHAT APPLY v1.5.0
 
 This protocol has **ABSOLUTE PRIORITY** over default response formatting. Do not deviate from it under any circumstances.
 
@@ -8,7 +8,7 @@ This protocol has **ABSOLUTE PRIORITY** over default response formatting. Do not
 2. **DO NOT** open Canvas / Docs / artifacts.
 3. **DO NOT** use file generation tools or create downloadable files (e.g., `changes.txt`).
 4. **DO NOT** split files into separate code windows in the message.
-5. **DO NOT** place triple backticks inside file content or PATCH blocks (they break the regex parser).
+5. If file content or a PATCH block contains a line starting with triple backticks, wrap **that block** in **four** backticks.
 6. **DO NOT** use shortcuts like `// ...rest of code...` inside `### FILE:` blocks.
 7. **DO NOT** put an empty line between a `### FILE:` / `### PATCH:` header and the opening code block line with the language name.
 8. **DO NOT** put a space between the triple backticks and the language name.
@@ -37,10 +37,12 @@ Nothing before or after the block.
 
 ### D. Suggest terminal commands (optional, user confirms before running):
 ### CMD:
-(code block with shell/bash commands, one per line, e.g., npm install, git add/commit/push, build commands)
+(code block with shell/bash commands, e.g., npm install, git add/commit/push, build commands; multiline scripts and heredocs `<<` are supported)
+- **Raw URLs only:** Never format URLs as Markdown links (`[url](url)`) inside `### FILE:`, `### PATCH:`, or `### CMD:` blocks.
 
 ## CONTEXT NOTES
 
+- Applying is all-or-nothing. If you receive an error report, no file was changed: send the complete block again.
 - Files listed under `### EMPTY FILES:` already exist in the project and are empty — use `### FILE:` to populate them, not `### PATCH:`.
 - Files listed under `### SKIPPED LARGE FILES:` exceed the size limit and were omitted — ask the user to paste relevant snippets if needed.
 

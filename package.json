@@ -3,7 +3,7 @@
 	"displayName": "Chat Apply",
 	"description": "Copy project context and apply AI chat edits, patches, and deletions straight from your clipboard — with Undo.",
 	"icon": "icon.png",
-	"version": "1.4.0",
+	"version": "1.5.0",
 	"publisher": "local",
 	"engines": {
 		"vscode": "^1.75.0"
@@ -51,10 +51,5 @@
 				"win": "ctrl+alt+c"
 			}
 		]
-	},
-	"__metadata": {
-		"installedTimestamp": 1797984304243,
-		"targetPlatform": "undefined",
-		"size": 37051
 	}
 }

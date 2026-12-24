@@ -18,6 +18,8 @@ Copy your project context in one click, paste it into your favorite chat, and ap
   Scans your active workspace, filters out noise (node_modules, .git, lockfiles, minified assets, source maps, binaries, and files over 500 KB), and copies everything to your clipboard in a ready-to-paste format. Empty files are grouped into ### EMPTY FILES: and oversized files into ### SKIPPED LARGE FILES: so the AI knows they exist without wasting tokens.
 - **Copy Instructions (Command Palette)**
   Run **Chat Apply: Copy Instructions** from the Command Palette (Cmd+Shift+P / Ctrl+Shift+P) to copy the prompt protocol (CHAT_APPLY_INSTRUCTIONS.md) straight to your clipboard when starting a new chat.
+- **All or Nothing**
+  If any operation fails, no file is changed. An error report is copied to your clipboard, ready to paste back into the chat.
 - **Path Safety**
   Built-in path.relative guard blocks any suspicious paths trying to escape the workspace root.
 
