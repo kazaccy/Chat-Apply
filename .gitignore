@@ -1,0 +1,3 @@
+*.vsix
+.vsixmanifest
+node_modules/
