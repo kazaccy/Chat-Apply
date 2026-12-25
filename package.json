@@ -1,0 +1,104 @@
+{
+	"name": "chat-apply",
+	"displayName": "Chat Apply",
+	"description": "Copy project context and apply AI chat edits, patches and deletions straight from your clipboard, with preview and Undo.",
+	"icon": "icon.png",
+	"version": "1.7.0",
+	"publisher": "local",
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.75.0"
+	},
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"main": "./extension.js",
+	"scripts": {
+		"test": "node --test test/core.test.js"
+	},
+	"contributes": {
+		"commands": [
+			{
+				"command": "chatApply.applyClipboard",
+				"title": "Chat Apply: Apply from Clipboard"
+			},
+			{
+				"command": "chatApply.undoLastApply",
+				"title": "Chat Apply: Undo Last Apply"
+			},
+			{
+				"command": "chatApply.copyContext",
+				"title": "Chat Apply: Copy Project Context"
+			},
+			{
+				"command": "chatApply.copySelected",
+				"title": "Chat Apply: Copy Selected to Context"
+			},
+			{
+				"command": "chatApply.addToChatIgnore",
+				"title": "Chat Apply: Add to .chatignore"
+			},
+			{
+				"command": "chatApply.newChat",
+				"title": "Chat Apply: New Chat (Instructions + Project)"
+			},
+			{
+				"command": "chatApply.copyProblems",
+				"title": "Chat Apply: Copy Problems"
+			},
+			{
+				"command": "chatApply.copyInstructions",
+				"title": "Chat Apply: Copy Instructions"
+			}
+		],
+		"menus": {
+			"explorer/context": [
+				{
+					"command": "chatApply.copySelected",
+					"group": "6_copypath"
+				},
+				{
+					"command": "chatApply.addToChatIgnore",
+					"group": "6_copypath@2"
+				}
+			]
+		},
+		"keybindings": [
+			{
+				"command": "chatApply.applyClipboard",
+				"key": "ctrl+alt+j v",
+				"mac": "cmd+alt+v"
+			},
+			{
+				"command": "chatApply.undoLastApply",
+				"key": "ctrl+alt+j z",
+				"mac": "cmd+alt+z"
+			},
+			{
+				"command": "chatApply.copyContext",
+				"key": "ctrl+alt+j c",
+				"mac": "cmd+alt+c"
+			}
+		],
+		"configuration": {
+			"title": "Chat Apply",
+			"properties": {
+				"chatApply.confirm": {
+					"type": "string",
+					"enum": [
+						"always",
+						"deletes",
+						"never"
+					],
+					"default": "deletes",
+					"description": "When to ask before applying changes."
+				}
+			}
+		}
+	},
+	"__metadata": {
+		"installedTimestamp": 1798086942717,
+		"targetPlatform": "undefined",
+		"size": 59878
+	}
+}
